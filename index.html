@@ -9,7 +9,7 @@
     * { box-sizing: border-box; }
 
     body {
-      margin: 0;f
+      margin: 0;
       font-family: Arial, sans-serif;
       background:
     linear-gradient(rgba(10, 15, 30, 0.55), rgba(10, 15, 30, 0.55)),
@@ -129,18 +129,24 @@ background-attachment: fixed;
     .btn-name { background: #2ecc71; color: white; }
     .btn-both { background: #f1c40f; color: #1d1d1d; }
     .btn-reset { background: transparent; color: white; width: 100%; margin-top: 14px; }
-    .cleaning-info {
-    font-size: 12px;
-    color: rgba(255, 255, 255, 0.95);
-    text-align: center;
-    margin: 6px 0 12px;
-}
+    
     .btn-admin { background: #ffffff; color: #1d3557; width: 100%; margin-top: 10px; }
 
-    .done {
-      font-weight: bold;
-      color: #8fffb3;
-    }
+    
+.done {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-weight: bold;
+    color: #8fffb3;
+}
+
+.done svg {
+    width: 21px;
+    height: 21px;
+    flex-shrink: 0;
+}
+
     .future-label {
     color: #ffd76a;
     font-weight: bold;
@@ -353,10 +359,6 @@ background-attachment: fixed;
       </main>
 
       <aside>
-        
-
-          
-        </div>
 
         <div class="card" style="display: none;">
           <h2>📦 Productos por revisar</h2>
@@ -417,7 +419,20 @@ background-attachment: fixed;
 
     
     import { initializeApp } from "https://www.gstatic.com/firebasejs/12.15.0/firebase-app.js";
-    import { getFirestore, doc, setDoc, getDoc, getDocs, onSnapshot, addDoc, collection } from "https://www.gstatic.com/firebasejs/12.15.0/firebase-firestore.js";
+    
+import {
+    getFirestore,
+    doc,
+    setDoc,
+    getDoc,
+    getDocs,
+    onSnapshot,
+    addDoc,
+    collection,
+    runTransaction,
+    serverTimestamp
+} from "https://www.gstatic.com/firebasejs/12.15.0/firebase-firestore.js";
+
 const firebaseConfig = {
   apiKey: "AIzaSyC5kqj_P1PTWs-SsymosBppQArmHDHUA3s",
   authDomain: "limpieza-familiar-e0f25.firebaseapp.com",
@@ -538,52 +553,134 @@ function getDisplayPeople(date) {
       return allDates.slice(startIndex, startIndex + 4);
     }
 
-    async function markCleaner(dateIso, cleaner) {
-      const message =
-    cleaner === "Ambos"
+    
+async function checkMissedCleaning() {
+    if (checkMissedCleaning.running) return;
+    checkMissedCleaning.running = true;
+
+    try {
+        const currentTurn = getCurrentTurnDate();
+        const allDates = getAllCleaningDates(250);
+        const activationDate = new Date(2026, 10, 25);
+
+        const expiredDates = allDates.filter(date =>
+            date >= activationDate && date < currentTurn
+        );
+
+        for (const date of expiredDates) {
+            const dateIso = isoDate(date);
+            const team = getTeamForDate(date);
+
+            const cleaningRef = doc(db, "cleaning", dateIso);
+            const historyRef = doc(db, "history", "missed-" + dateIso);
+
+            await runTransaction(db, async (transaction) => {
+                const cleaningSnap = await transaction.get(cleaningRef);
+                const historySnap = await transaction.get(historyRef);
+
+                if (cleaningSnap.exists() && cleaningSnap.data().cleaner) {
+                    return;
+                }
+
+                if (historySnap.exists()) return;
+
+                transaction.set(historyRef, {
+                    type: "missed",
+                    cleaner: "Nadie registró quién realizó la limpieza",
+                    cleaningDate: dateIso,
+                    responsible: team.join(" - "),
+                    actionTime: new Date().toISOString(),
+                    createdAt: serverTimestamp(),
+                    automatic: true
+                });
+            });
+        }
+
+    } catch (error) {
+        console.error("Error al revisar turnos vencidos:", error);
+    } finally {
+        checkMissedCleaning.running = false;
+    }
+}
+    
+async function markCleaner(dateIso, cleaner) {
+
+    const message = cleaner === "Ambos"
         ? "¿Confirmas que ambos completaron la limpieza?"
         : `¿Estás seguro de marcar a ${cleaner}?`;
 
-if (!confirm(message)) return;
-    const date = cleanDate(new Date(dateIso + "T00:00:00"));
-    const team = getTeamForDate(date);
-    const key = "cleaned-" + dateIso;
-    const pendingKey = "pending-" + team.join("-");
-      const currentPending = pendingState[team.join("-")] || null;
+    if (!confirm(message)) return;
 
-    localStorage.setItem(key, cleaner);
+    try {
+        const date = cleanDate(new Date(dateIso + "T00:00:00"));
+        const team = getTeamForDate(date);
 
-    await setDoc(doc(db, "cleaning", dateIso), {
-        cleaner: cleaner
-    });
-await addDoc(collection(db, "history"), {
-    cleaner: cleaner,
-    cleaningDate: dateIso,
-    actionTime: new Date().toISOString()
-});
-    if (cleaner === "Ambos" || cleaner === currentPending) {
+        if (!sameDay(date, getCurrentTurnDate()) ||
+            date > cleanDate(new Date())) {
+            throw new Error("Este turno ya no está disponible.");
+        }
 
-    // Ambos limpiaron, o la persona con prioridad cumplió
-    localStorage.removeItem(pendingKey);
+        if (!team || (cleaner !== "Ambos" && !team.includes(cleaner))) {
+            throw new Error("Responsable no válido.");
+        }
 
-    await setDoc(doc(db, "pending", team.join("-")), {
-        person: ""
-    });
+        const cleaningRef = doc(db, "cleaning", dateIso);
+        const pendingRef = doc(db, "pending", team.join("-"));
+        const missedRef = doc(db, "history", "missed-" + dateIso);
+        const historyRef = doc(collection(db, "history"));
 
-} else {
+        await runTransaction(db, async (transaction) => {
 
-    // Solo una persona limpió:
-    // la otra obtiene prioridad
-    const pendingPerson = team.find(person => person !== cleaner);
+            const cleaningSnap = await transaction.get(cleaningRef);
+            const pendingSnap = await transaction.get(pendingRef);
+            const missedSnap = await transaction.get(missedRef);
 
-    localStorage.setItem(pendingKey, pendingPerson);
+            if (cleaningSnap.exists() && cleaningSnap.data().cleaner) {
+                throw new Error("Esta limpieza ya fue registrada.");
+            }
 
-    await setDoc(doc(db, "pending", team.join("-")), {
-        person: pendingPerson
-    });
+            if (missedSnap.exists() ||
+                !sameDay(date, getCurrentTurnDate())) {
+                throw new Error("Este turno ya venció.");
+            }
+
+            const currentPending = pendingSnap.exists()
+                ? pendingSnap.data().person
+                : "";
+
+            if (currentPending && cleaner !== currentPending) {
+                throw new Error("Este turno corresponde a " + currentPending);
+            }
+
+            const nextPending =
+                cleaner === "Ambos" || cleaner === currentPending
+                    ? ""
+                    : team.find(person => person !== cleaner);
+
+            transaction.set(cleaningRef, {
+                cleaner: cleaner
+            });
+
+            transaction.set(historyRef, {
+                type: "completed",
+                cleaner: cleaner,
+                cleaningDate: dateIso,
+                actionTime: new Date().toISOString(),
+                createdAt: serverTimestamp(),
+                automatic: false
+            });
+
+            transaction.set(pendingRef, {
+                person: nextPending
+            });
+        });
+
+    } catch (error) {
+        console.error("Error al registrar limpieza:", error);
+        alert(error.message || "No se pudo registrar la limpieza.");
+    }
 }
-}
-    
+
     async function resetCleaning() {
 
     const codigo = prompt("🔒 Ingresa el código de administrador:");
@@ -647,7 +744,23 @@ await addDoc(collection(db, "history"), {
 const isFuture = date > today;
 
         if (cleaned) {
-    buttons = `<span class="done">✅ ${cleaned}</span>`;
+    
+buttons = `
+    <span class="done">
+        <svg viewBox="0 0 24 24"
+             fill="none"
+             stroke="currentColor"
+             stroke-width="2"
+             stroke-linecap="round"
+             stroke-linejoin="round"
+             aria-hidden="true">
+            <circle cx="12" cy="12" r="10"/>
+            <path d="m8 12 3 3 5-6"/>
+        </svg>
+        ${cleaned}
+    </span>
+`;
+
 }
 else if (isFuture) {
     buttons = `
@@ -844,40 +957,43 @@ await setDoc(doc(db, "config", "productos"), productLevels);
       alert("Fondo actualizado");
     }
 
-    async function renderMoney() {
-      const snap = await getDoc(doc(db, "config", "general"));
 
-if (snap.exists()) {
-    const data = snap.data();
+function renderMoney() {
+    if (renderMoney.started) return;
+    renderMoney.started = true;
 
-    localStorage.setItem("saldo", data.saldo ?? 0);
-    localStorage.setItem("compra", data.ultimaCompra ?? 0);
-    localStorage.setItem("personas", data.personas ?? 8);
-}
-      const saldo = Number(localStorage.getItem("saldo") || 0);
-      const compra = Number(localStorage.getItem("compra") || 0);
-      const personas = Number(localStorage.getItem("personas") || 8);
+    onSnapshot(doc(db, "config", "general"), (snap) => {
 
-      const totalARecaudar = Math.max(compra - saldo, 0);
-      const porPersona = personas > 0 ? totalARecaudar / personas : 0;
+        const data = snap.exists() ? snap.data() : {};
 
-      document.getElementById("saldoText").textContent = "$" + saldo.toFixed(2);
-      document.getElementById("compraText").textContent = "$" + compra.toFixed(2);
-      document.getElementById("personaText").textContent = "$" + porPersona.toFixed(2);
-    }
-function loadProductsFromFirebase() {
-if (loadProductsFromFirebase.started) return;
-loadProductsFromFirebase.started = true;
-    onSnapshot(doc(db, "config", "productos"), (snap) => {
+        const saldo = Number(data.saldo ?? 0);
+        const compra = Number(data.ultimaCompra ?? 0);
+        const personas = Number(data.personas ?? 8);
 
-        if (snap.exists()) {
-            productLevels = snap.data();
-            renderProducts();
-        }
+        localStorage.setItem("saldo", saldo);
+        localStorage.setItem("compra", compra);
+        localStorage.setItem("personas", personas);
 
+        const totalARecaudar = Math.max(compra - saldo, 0);
+        const porPersona = personas > 0
+            ? totalARecaudar / personas
+            : 0;
+
+        document.getElementById("saldoText").textContent =
+            "$" + saldo.toFixed(2);
+
+        document.getElementById("compraText").textContent =
+            "$" + compra.toFixed(2);
+
+        document.getElementById("personaText").textContent =
+            "$" + porPersona.toFixed(2);
+
+    }, (error) => {
+        console.error("Error al sincronizar el fondo:", error);
+        renderMoney.started = false;
     });
-
 }
+
     function loadCleaningFromFirebase() {
 
     if (loadCleaningFromFirebase.started) return;
@@ -935,42 +1051,83 @@ renderTop();
 renderSchedule();
     });
 }
-    async function loadHistory() {
+
+    
+function loadHistory() {
+    if (loadHistory.started) return;
+    loadHistory.started = true;
+
     const historyList = document.getElementById("historyList");
     if (!historyList) return;
 
-    const snap = await getDocs(collection(db, "history"));
+    onSnapshot(collection(db, "history"), (snapshot) => {
 
-    const items = [];
+        const items = [];
 
-    snap.forEach(doc => {
-        items.push(doc.data());
+        snapshot.forEach(doc => {
+            items.push(doc.data());
+        });
+
+        items.sort((a, b) =>
+            new Date(b.actionTime) - new Date(a.actionTime)
+        );
+
+        historyList.innerHTML = "";
+
+        items.slice(0, 2).forEach(item => {
+            const div = document.createElement("div");
+            div.className = "note";
+
+            
+const isMissed = item.type === "missed";
+
+div.innerHTML = `
+    <span class="done" style="color: ${isMissed ? '#ffd76a' : '#8fffb3'}">
+        <svg viewBox="0 0 24 24"
+             fill="none"
+             stroke="currentColor"
+             stroke-width="2"
+             stroke-linecap="round"
+             stroke-linejoin="round"
+             aria-hidden="true">
+            <circle cx="12" cy="12" r="10"/>
+            ${isMissed
+                ? '<path d="M12 7v5 M12 16h.01"/>'
+                : '<path d="m8 12 3 3 5-6"/>'}
+        </svg>
+        ${isMissed ? "Limpieza sin registrar" : item.cleaner}
+    </span>
+
+    ${isMissed ? `
+        <div class="mini">
+            Nadie registró quién realizó la limpieza.
+            <br>
+            Responsables: ${item.responsible || "No disponible"}
+        </div>
+    ` : ""}
+
+    <div class="mini">
+        Fecha: ${item.cleaningDate}<br>
+        ${new Date(item.actionTime).toLocaleString()}
+        ${isMissed ? "<br>Registro automático del sistema" : ""}
+    </div>
+`;
+
+
+            historyList.appendChild(div);
+        });
+
+        if (items.length === 0) {
+            historyList.textContent = "Sin historial";
+        }
+
+    }, (error) => {
+        console.error("Error al sincronizar historial:", error);
+        historyList.textContent = "Error al cargar el historial";
+        loadHistory.started = false;
     });
-
-    items.sort((a, b) =>
-        new Date(b.actionTime) - new Date(a.actionTime)
-    );
-
-    historyList.innerHTML = "";
-
-    items.slice(0, 2).forEach(item => {
-        const div = document.createElement("div");
-
-        div.className = "note";
-
-        div.innerHTML = `
-            <b>${item.cleaner}</b><br>
-            📅 ${item.cleaningDate}<br>
-            🕒 ${new Date(item.actionTime).toLocaleString()}
-        `;
-
-        historyList.appendChild(div);
-    });
-
-    if (items.length === 0) {
-        historyList.innerHTML = "Sin historial";
-    }
 }
+
     async function render() {
     loadCleaningFromFirebase();
 
@@ -989,7 +1146,46 @@ window.changeProduct = changeProduct;
 window.openAdmin = openAdmin;
 window.saveMoney = saveMoney;
     
+
+
     render();
+
+    checkMissedCleaning();
+
+    let lastKnownDate = isoDate(cleanDate(new Date()));
+
+    function checkDateChange() {
+        const currentDate = isoDate(cleanDate(new Date()));
+
+        if (currentDate !== lastKnownDate) {
+            lastKnownDate = currentDate;
+
+            renderCurrentDate();
+            renderTop();
+            renderSchedule();
+
+            checkMissedCleaning();
+
+            console.log("Calendario actualizado automáticamente");
+        }
+    }
+
+    setInterval(checkDateChange, 1000);
+
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) {
+            checkDateChange();
+            checkMissedCleaning();
+        }
+    });
+
+    window.addEventListener("focus", () => {
+        checkDateChange();
+        checkMissedCleaning();
+    });
+
+    window.addEventListener("online", checkMissedCleaning);
+
   </script>
 </body>
 </html>
