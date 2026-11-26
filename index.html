@@ -994,6 +994,23 @@ function renderMoney() {
     });
 }
 
+    
+function loadProductsFromFirebase() {
+    if (loadProductsFromFirebase.started) return;
+    loadProductsFromFirebase.started = true;
+
+    onSnapshot(doc(db, "config", "productos"), (snap) => {
+        if (snap.exists()) {
+            productLevels = snap.data();
+            renderProducts();
+        }
+    }, (error) => {
+        console.error("Error al sincronizar productos:", error);
+        loadProductsFromFirebase.started = false;
+    });
+}
+
+
     function loadCleaningFromFirebase() {
 
     if (loadCleaningFromFirebase.started) return;
