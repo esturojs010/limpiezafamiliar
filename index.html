@@ -599,18 +599,6 @@ async function checkMissedCleaning() {
 
     try {
         const currentTurn = getCurrentTurnDate();
-      const testDate = new Date(2026, 10, 28);
-
-const testExpiredDates = getAllCleaningDates(250)
-    .filter(date =>
-        date >= new Date(2026, 10, 25) &&
-        date < testDate
-    );
-
-testExpiredDates.forEach(date => {
-    console.log("Fecha vencida: " + isoDate(date));
-    console.log("Responsables: " + getTeamForDate(date).join(" - "));
-});
         const allDates = getAllCleaningDates(250);
         const activationDate = new Date(2026, 10, 25);
 
@@ -1062,64 +1050,70 @@ function loadProductsFromFirebase() {
 }
 
 
-    function loadCleaningFromFirebase() {
+function loadCleaningFromFirebase() {
 
     if (loadCleaningFromFirebase.started) return;
     loadCleaningFromFirebase.started = true;
 
-    // Escuchar TODOS los registros de limpieza en tiempo real
-    onSnapshot(
-  collection(db, "cleaning"),
+    let unsubscribeCleaning;
+    let unsubscribePending;
+    let recovering = false;
 
-  (snapshot) => {
-    console.log("🔥 CAMBIO REAL:", new Date().toLocaleTimeString(), snapshot.size);
+    function handleError(error) {
+        console.error("Error de sincronización:", error);
 
-    snapshot.docChanges().forEach(change => {
-    const docSnap = change.doc;
-    const data = docSnap.data();
-    const dateIso = docSnap.id;
+        if (recovering) return;
+        recovering = true;
 
-    if (change.type === "removed" || !data.cleaner) {
-        delete cleaningState[dateIso];
-    } else {
-        cleaningState[dateIso] = data.cleaner;
+        if (unsubscribeCleaning) unsubscribeCleaning();
+        if (unsubscribePending) unsubscribePending();
+
+        setTimeout(() => {
+            loadCleaningFromFirebase.started = false;
+            loadCleaningFromFirebase();
+        }, 5000);
     }
-});
 
-    console.log(
-    "🧪 Valor local del 15:",
-    localStorage.getItem("cleaned_2026-08-15")
-);
+    unsubscribeCleaning = onSnapshot(
+        collection(db, "cleaning"),
+        (snapshot) => {
 
-    renderTop();
-    renderSchedule();
-  },
+            cleaningState = {};
 
-  (error) => {
-    console.error("❌ LISTENER FIREBASE SE CERRÓ:", error.code, error.message);
-  }
-);
+            snapshot.forEach(docSnap => {
+                const data = docSnap.data();
 
-    // Escuchar también los pendientes
-    onSnapshot(collection(db, "pending"), (snapshot) => {
+                if (data.cleaner) {
+                    cleaningState[docSnap.id] = data.cleaner;
+                }
+            });
 
-        // Limpiar el estado anterior
-pendingState = {};
+            renderTop();
+            renderSchedule();
+        },
+        handleError
+    );
 
-// Guardar en memoria lo que viene de Firebase
-snapshot.forEach(docSnap => {
-    const data = docSnap.data();
+    unsubscribePending = onSnapshot(
+        collection(db, "pending"),
+        (snapshot) => {
 
-    if (data.person) {
-        pendingState[docSnap.id] = data.person;
-    }
-});
+            pendingState = {};
 
-renderTop();
-renderSchedule();
-    });
+            snapshot.forEach(docSnap => {
+                const data = docSnap.data();
+
+                if (data.person) {
+                    pendingState[docSnap.id] = data.person;
+                }
+            });
+
+            renderTop();
+            renderSchedule();
+        },
+        handleError
+    );
 }
-
     
 function loadHistory() {
     if (loadHistory.started) return;
