@@ -529,17 +529,25 @@ let productLevels = {};
       return date.toISOString().split("T")[0];
     }
     
-    function getAllCleaningDates(limit = 250) {
-      const dates = [];
-      const date = cleanDate(startDate);
+    
+function getAllCleaningDates(limit = 250) {
+    const dates = [];
+    const date = cleanDate(startDate);
 
-      while (dates.length < limit) {
-        if (isCleaningDay(date)) dates.push(new Date(date));
+    const futureDate = cleanDate(new Date());
+    futureDate.setDate(futureDate.getDate() + 60);
+
+    while (dates.length < limit || date <= futureDate) {
+        if (isCleaningDay(date)) {
+            dates.push(new Date(date));
+        }
+
         date.setDate(date.getDate() + 1);
-      }
-
-      return dates;
     }
+
+    return dates;
+}
+
 
     function getTeamIndexForDate(date) {
     const allDates = getAllCleaningDates(250);
@@ -591,6 +599,21 @@ async function checkMissedCleaning() {
 
     try {
         const currentTurn = getCurrentTurnDate();
+      const testDate = new Date(2026, 10, 28);
+
+const testExpiredDates = getAllCleaningDates(250)
+    .filter(date =>
+        date >= new Date(2026, 10, 25) &&
+        date < testDate
+    );
+
+console.log(
+    "PRUEBA DE TURNOS VENCIDOS:",
+    testExpiredDates.map(date => ({
+        fecha: isoDate(date),
+        responsables: getTeamForDate(date).join(" - ")
+    }))
+);
         const allDates = getAllCleaningDates(250);
         const activationDate = new Date(2026, 10, 25);
 
