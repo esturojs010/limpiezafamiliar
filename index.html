@@ -126,7 +126,38 @@ background-attachment: fixed;
       font-weight: bold;
     }
 
-    .btn-name { background: #2ecc71; color: white; }
+.btn-name {
+    background: rgba(139, 92, 246, 0.45);
+    color: white;
+    border: 1px solid #c084fc;
+    border-radius: 10px;
+    padding: 9px 12px;
+    font-weight: bold;
+    animation: registerPulse 2s ease-in-out infinite;
+}
+
+@keyframes registerPulse {
+    0%, 100% {
+        transform: scale(1);
+        box-shadow: 0 0 4px rgba(168, 85, 247, 0.3);
+    }
+
+    50% {
+        transform: scale(1.05);
+        box-shadow: 0 0 16px rgba(168, 85, 247, 0.8);
+    }
+}
+
+.btn-name:hover {
+    background: rgba(139, 92, 246, 0.8);
+    animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .btn-name {
+        animation: none;
+    }
+}
     .btn-both { background: #f1c40f; color: #1d1d1d; }
     .btn-reset { background: transparent; color: white; width: 100%; margin-top: 14px; }
     
