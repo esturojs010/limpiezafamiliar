@@ -607,13 +607,10 @@ const testExpiredDates = getAllCleaningDates(250)
         date < testDate
     );
 
-console.log(
-    "PRUEBA DE TURNOS VENCIDOS:",
-    testExpiredDates.map(date => ({
-        fecha: isoDate(date),
-        responsables: getTeamForDate(date).join(" - ")
-    }))
-);
+testExpiredDates.forEach(date => {
+    console.log("Fecha vencida: " + isoDate(date));
+    console.log("Responsables: " + getTeamForDate(date).join(" - "));
+});
         const allDates = getAllCleaningDates(250);
         const activationDate = new Date(2026, 10, 25);
 
