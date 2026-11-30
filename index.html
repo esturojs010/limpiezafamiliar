@@ -372,6 +372,29 @@ background-attachment: fixed;
         animation: none;
     }
 }
+    .warning-icon {
+    display: inline-block;
+    margin-right: 5px;
+    animation: warningPulse 1.5s ease-in-out infinite;
+}
+
+@keyframes warningPulse {
+    0%, 100% {
+        transform: scale(1);
+        filter: drop-shadow(0 0 0 transparent);
+    }
+
+    50% {
+        transform: scale(1.25);
+        filter: drop-shadow(0 0 7px #ffcc00);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .warning-icon {
+        animation: none;
+    }
+}
   </style>
 </head>
 
