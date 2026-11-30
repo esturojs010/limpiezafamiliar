@@ -315,7 +315,63 @@ background-attachment: fixed;
     color: #ffcc00;
     font-size: 21px;
 }
+.reset-modal {
+    width: 90%;
+    max-width: 400px;
+    background: rgba(25, 20, 40, 0.95);
+    color: white;
+    border: 1px solid #a855f7;
+    border-radius: 20px;
+    padding: 24px;
+    text-align: center;
+    box-shadow: 0 0 30px rgba(168, 85, 247, 0.3);
+    animation: resetAppear 0.3s ease-out;
+}
 
+.reset-modal::backdrop {
+    background: rgba(0, 0, 0, 0.65);
+    backdrop-filter: blur(5px);
+}
+
+.reset-modal button {
+    width: 100%;
+    padding: 14px;
+    margin-top: 12px;
+    font-size: 15px;
+    border-radius: 12px;
+    color: white;
+}
+
+.reset-current {
+    background: rgba(139, 92, 246, 0.45);
+    border: 1px solid #a855f7;
+}
+
+.reset-all {
+    background: rgba(220, 38, 38, 0.35);
+    border: 1px solid #ef4444;
+}
+
+.reset-cancel {
+    background: rgba(255, 255, 255, 0.12);
+}
+
+@keyframes resetAppear {
+    from {
+        opacity: 0;
+        transform: scale(0.90);
+    }
+    to {
+        opacity: 1;
+        transform: scale(1);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .reset-modal {
+        animation: none;
+    }
+}
   </style>
 </head>
 
@@ -380,12 +436,35 @@ background-attachment: fixed;
             <tbody id="scheduleTable"></tbody>
           </table>
 
-          <button
+<button
     id="resetButton"
     class="btn-reset"
-    onclick="resetCleaning()">
+    onclick="document.getElementById('resetModal').showModal()">
     Reiniciar registros de limpieza
 </button>
+
+<dialog id="resetModal" class="reset-modal">
+
+    <h2>⚙️ Opciones de reinicio</h2>
+
+    <p>Selecciona el tipo de reinicio.</p>
+
+    <button class="reset-current"
+        onclick="resetCleaning('current')">
+        🔄 Reiniciar turno actual
+    </button>
+
+    <button class="reset-all"
+        onclick="resetCleaning('all')">
+        ⚠️ Reinicio general
+    </button>
+
+    <button class="reset-cancel"
+        onclick="document.getElementById('resetModal').close()">
+        Cancelar
+    </button>
+
+</dialog>
         </div>
       </main>
 
@@ -600,7 +679,16 @@ async function checkMissedCleaning() {
     try {
         const currentTurn = getCurrentTurnDate();
         const allDates = getAllCleaningDates(250);
-        const activationDate = new Date(2026, 10, 25);
+const resetConfigSnap = await getDoc(
+    doc(db, "config", "cleaningReset")
+);
+
+const activationDate = resetConfigSnap.exists()
+    && resetConfigSnap.data().activationDate
+    ? cleanDate(new Date(
+        resetConfigSnap.data().activationDate + "T00:00:00"
+    ))
+    : new Date(2026, 10, 25);
 
         const expiredDates = allDates.filter(date =>
             date >= activationDate && date < currentTurn
@@ -616,6 +704,17 @@ async function checkMissedCleaning() {
             await runTransaction(db, async (transaction) => {
                 const cleaningSnap = await transaction.get(cleaningRef);
                 const historySnap = await transaction.get(historyRef);
+              const controlSnap = await transaction.get(
+    doc(db, "config", "cleaningReset")
+);
+
+if (
+    controlSnap.exists() &&
+    controlSnap.data().activationDate &&
+    dateIso < controlSnap.data().activationDate
+) {
+    return;
+}
 
                 if (cleaningSnap.exists() && cleaningSnap.data().cleaner) {
                     return;
@@ -667,6 +766,7 @@ async function markCleaner(dateIso, cleaner) {
         const pendingRef = doc(db, "pending", team.join("-"));
         const missedRef = doc(db, "history", "missed-" + dateIso);
         const historyRef = doc(collection(db, "history"));
+    
 
         await runTransaction(db, async (transaction) => {
 
@@ -697,8 +797,12 @@ async function markCleaner(dateIso, cleaner) {
                     : team.find(person => person !== cleaner);
 
             transaction.set(cleaningRef, {
-                cleaner: cleaner
-            });
+    cleaner: cleaner,
+    previousPending: currentPending || "",
+    nextPending: nextPending || "",
+    team: team.join("-"),
+    registeredAt: serverTimestamp()
+});
 
             transaction.set(historyRef, {
                 type: "completed",
@@ -720,39 +824,188 @@ async function markCleaner(dateIso, cleaner) {
     }
 }
 
-    async function resetCleaning() {
+    async function resetCurrentCleaning() {
+
+    const date = getCurrentTurnDate();
+    const dateIso = isoDate(date);
+    const team = getTeamForDate(date);
+
+    const cleaningRef = doc(db, "cleaning", dateIso);
+    const pendingRef = doc(db, "pending", team.join("-"));
+    const historyRef = doc(collection(db, "history"));
+
+    try {
+
+        await runTransaction(db, async (transaction) => {
+
+            const cleaningSnap = await transaction.get(cleaningRef);
+            const pendingSnap = await transaction.get(pendingRef);
+
+            if (!cleaningSnap.exists() || !cleaningSnap.data().cleaner) {
+                throw new Error("No hay una limpieza registrada para reiniciar.");
+            }
+
+            const data = cleaningSnap.data();
+
+            if (typeof data.previousPending !== "string" ||
+                typeof data.nextPending !== "string") {
+                throw new Error("Este registro antiguo no permite recuperar la prioridad anterior.");
+            }
+
+            const currentPending = pendingSnap.exists()
+                ? pendingSnap.data().person || ""
+                : "";
+
+            if (currentPending !== data.nextPending) {
+                throw new Error("La prioridad ha cambiado. No se puede reiniciar de forma segura.");
+            }
+
+            if (!sameDay(date, getCurrentTurnDate())) {
+                throw new Error("El turno actual ha cambiado.");
+            }
+
+            transaction.set(cleaningRef, {
+                cleaner: ""
+            });
+
+            transaction.set(pendingRef, {
+                person: data.previousPending
+            });
+
+            transaction.set(historyRef, {
+                type: "reset_current",
+                cleaner: "Turno actual reiniciado",
+                previousCleaner: data.cleaner,
+                restoredPending: data.previousPending,
+                cleaningDate: dateIso,
+                responsible: team.join(" - "),
+                actionTime: new Date().toISOString(),
+                createdAt: serverTimestamp(),
+                automatic: false
+            });
+
+        });
+
+        alert("✅ Turno actual reiniciado correctamente.");
+
+    } catch (error) {
+
+        console.error("Error al reiniciar turno:", error);
+        alert(error.message || "No se pudo reiniciar el turno.");
+
+    }
+}
+
+    async function resetAllCleaning() {
+
+    try {
+
+        const cleaningSnapshot = await getDocs(collection(db, "cleaning"));
+        const pendingSnapshot = await getDocs(collection(db, "pending"));
+
+        const cleaningRefs = cleaningSnapshot.docs.map(item => item.ref);
+        const pendingRefs = pendingSnapshot.docs.map(item => item.ref);
+
+        const historyRef = doc(collection(db, "history"));
+      const resetConfigRef = doc(db, "config", "cleaningReset");
+const resetDate = isoDate(getCurrentTurnDate());
+
+        if (cleaningRefs.length + pendingRefs.length + 2 > 500) {
+            throw new Error("Hay demasiados registros para un reinicio seguro.");
+        }
+
+        await runTransaction(db, async (transaction) => {
+
+            const cleaningDocs = await Promise.all(
+                cleaningRefs.map(ref => transaction.get(ref))
+            );
+
+            const pendingDocs = await Promise.all(
+                pendingRefs.map(ref => transaction.get(ref))
+            );
+
+            for (const item of cleaningDocs) {
+                transaction.set(item.ref, {
+                    cleaner: ""
+                });
+            }
+
+            for (const item of pendingDocs) {
+                transaction.set(item.ref, {
+                    person: ""
+                });
+            }
+          transaction.set(resetConfigRef, {
+    activationDate: resetDate,
+    updatedAt: serverTimestamp()
+});
+
+            transaction.set(historyRef, {
+                type: "reset_all",
+                cleaner: "Reinicio general de limpieza",
+                cleaningDate: isoDate(cleanDate(new Date())),
+                actionTime: new Date().toISOString(),
+                createdAt: serverTimestamp(),
+                automatic: false
+            });
+
+        });
+
+        Object.keys(localStorage).forEach(key => {
+            if (key.startsWith("cleaned-") ||
+                key.startsWith("pending-")) {
+                localStorage.removeItem(key);
+            }
+        });
+
+        alert("✅ Reinicio general completado correctamente.");
+
+    } catch (error) {
+
+        console.error("Error en reinicio general:", error);
+        alert(error.message || "No se pudo realizar el reinicio general.");
+
+    }
+}
+
+    async function resetCleaning(type) {
+
+    if (type !== "current" && type !== "all") return;
+
+    if (resetCleaning.running) return;
+
+    document.getElementById("resetModal").close();
 
     const codigo = prompt("🔒 Ingresa el código de administrador:");
+
+    if (codigo === null) return;
 
     if (codigo !== "2580") {
         alert("❌ Código incorrecto");
         return;
     }
 
-    if (!confirm("⚠️ ¿Seguro que quieres reiniciar los registros de limpieza?")) return;
-    Object.keys(localStorage).forEach(key => {
-        if (key.startsWith("cleaned-") || key.startsWith("pending-")) {
-            localStorage.removeItem(key);
+    const message = type === "current"
+        ? "⚠️ ¿Seguro que quieres reiniciar el turno actual?"
+        : "⚠️ ¿Seguro que quieres reiniciar TODOS los registros de limpieza y prioridades?";
+
+    if (!confirm(message)) return;
+
+    resetCleaning.running = true;
+
+    try {
+
+        if (type === "current") {
+            await resetCurrentCleaning();
+        } else {
+            await resetAllCleaning();
         }
-    });
 
-    const allDates = getVisibleDates();
+    } finally {
 
-    for (const date of allDates) {
-        const dateIso = isoDate(date);
+        resetCleaning.running = false;
 
-        await setDoc(doc(db, "cleaning", dateIso), {
-            cleaner: ""
-        });
-
-        const team = getTeamForDate(date);
-
-        await setDoc(doc(db, "pending", team.join("-")), {
-            person: ""
-        });
     }
-
-    render();
 }
 
     function renderSchedule() {
@@ -1142,9 +1395,17 @@ function loadHistory() {
 
             
 const isMissed = item.type === "missed";
+          const isReset = item.type === "reset_current" ||
+                item.type === "reset_all";
+
+const historyColor = isReset
+    ? "#c084fc"
+    : isMissed
+        ? "#ffd76a"
+        : "#8fffb3";
 
 div.innerHTML = `
-    <span class="done" style="color: ${isMissed ? '#ffd76a' : '#8fffb3'}">
+    <span class="done" style="color: ${historyColor}">
         <svg viewBox="0 0 24 24"
              fill="none"
              stroke="currentColor"
@@ -1153,9 +1414,11 @@ div.innerHTML = `
              stroke-linejoin="round"
              aria-hidden="true">
             <circle cx="12" cy="12" r="10"/>
-            ${isMissed
-                ? '<path d="M12 7v5 M12 16h.01"/>'
-                : '<path d="m8 12 3 3 5-6"/>'}
+            ${isReset
+                   ? '<path d="M8 10a4 4 0 1 1 0 5 M8 7v3h3"/>'
+          : isMissed
+                   ? '<path d="M12 7v5 M12 16h.01"/>'
+        : '<path d="m8 12 3 3 5-6"/>'}
         </svg>
         ${isMissed ? "Limpieza sin registrar" : item.cleaner}
     </span>
